@@ -44,7 +44,12 @@ h2{font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;
 input[type=text],input[type=number],input[type=date],input[type=search],select{
   width:100%;background:var(--s2);border:1px solid var(--line);border-radius:12px;padding:11px 12px;outline:none}
 input:focus,select:focus{border-color:var(--t3)}
-label.f{display:block;margin-bottom:12px} label.f>span{display:block;font-size:13px;color:var(--t2);margin-bottom:5px}
+label.f{display:block;margin-bottom:12px}
+.tipbtn{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--s3);color:var(--t1);font-size:11px;font-weight:700;margin-left:6px;vertical-align:1px;cursor:pointer;font-style:normal}
+.tipbtn.on{background:var(--t1);color:var(--bg)}
+.hint{display:none;background:var(--s2);border-left:3px solid var(--protein);border-radius:8px;padding:9px 11px;margin:0 0 8px;font-size:13px;line-height:1.45;color:var(--t2)}
+.hint.open{display:block}
+.hint b{color:var(--t1);font-weight:600} label.f>span{display:block;font-size:13px;color:var(--t2);margin-bottom:5px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .seg{display:flex;background:var(--s2);border-radius:12px;padding:3px}
@@ -341,6 +346,23 @@ function render(){
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{ tab=b.dataset.tab; render(); });
 
 /* ---------- Setup / profile form ---------- */
+const TIPS = {
+  sex: `Only used in the formula for your <b>starting</b> calorie estimate, because men and women of the same size burn slightly different amounts. After a few weeks of logging, your own data takes over.`,
+  activity: `Your typical day, including exercise. This only sets your <b>starting</b> estimate. Weekly check-ins replace it with what your logs and weight trend actually show. If you're unsure, pick the lower option.`,
+  pace: `How fast to change weight, as a % of body weight per week. <b>0.5%</b> is a sustainable default for fat loss (about 0.4 kg/week at 85 kg). Faster means a bigger deficit, more hunger and a higher risk of losing muscle. For building muscle, <b>0.25%</b> keeps fat gain low.`,
+  protein: `Your daily protein target = <b>this number × your trend weight</b>. For example, 2.0 × 88 kg = 176 g. Studies support <b>1.6–2.2</b> for keeping or building muscle. Aim high while dieting, since protein protects muscle and keeps you full. If you have a lot of weight to lose, 1.6–1.8 is plenty.`,
+  fat: `The share of your daily calories that comes from fat. Protein is set first, fat takes this share, and <b>carbs fill whatever calories are left</b>. So lowering fat raises carbs and vice versa. 25–30% is a balanced default. Fat never drops below 0.6 g per kg of body weight, which supports hormone health.`,
+  weekStart: `The day your <b>weekly check-in</b> appears and your weekly calorie budget resets. Pick the day you'd like to review your week, often the morning after the weekend.`,
+  balance: `<b>On:</b> if you eat over or under on one day, the rest of the week's targets shift a little (at most ±15%) so the weekly total stays on plan. A big Saturday means slightly smaller targets until the next check-in. Protein never changes. <b>Off:</b> the same target every day.`
+};
+const tip = k => `<i class="tipbtn" role="button" tabindex="0" aria-label="What's this?" data-tip="${k}">i</i>`;
+const hint = k => `<div class="hint" data-hint="${k}">${TIPS[k]}</div>`;
+document.addEventListener('click', e=>{
+  const b = e.target.closest('.tipbtn'); if(!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const h = document.querySelector(`.hint[data-hint="${b.dataset.tip}"]`);
+  if(h){ h.classList.toggle('open'); b.classList.toggle('on', h.classList.contains('open')); }
+}, true);
 function profileForm(p, isNew){
   const v = p || {name:'',sex:'m',age:'',heightCm:'',startWeightKg:'',activity:1.375,goal:'lose',ratePct:0.5,proteinPerKg:2.0,fatPct:0.27,units:'kg',energy:'kcal',weekStart:1,weeklyBalance:true};
   const units = v.units;
@@ -348,9 +370,10 @@ function profileForm(p, isNew){
   return `
   <label class="f"><span>Name</span><input type="text" id="pf_name" value="${esc(v.name)}" placeholder="e.g. Chris"></label>
   <div class="grid2">
-    <label class="f"><span>Sex (for the energy formula)</span><select id="pf_sex"><option value="m" ${v.sex==='m'?'selected':''}>Male</option><option value="f" ${v.sex==='f'?'selected':''}>Female</option></select></label>
+    <label class="f"><span>Sex${tip('sex')}</span><select id="pf_sex"><option value="m" ${v.sex==='m'?'selected':''}>Male</option><option value="f" ${v.sex==='f'?'selected':''}>Female</option></select></label>
     <label class="f"><span>Age</span><input type="number" id="pf_age" inputmode="numeric" value="${esc(v.age)}"></label>
   </div>
+  ${hint('sex')}
   <div class="grid2">
     <label class="f"><span>Units</span><select id="pf_units"><option value="kg" ${units==='kg'?'selected':''}>kg</option><option value="lb" ${units==='lb'?'selected':''}>lb</option></select></label>
     <label class="f"><span>Energy</span><select id="pf_energy"><option value="kcal" ${v.energy==='kcal'?'selected':''}>Calories (kcal)</option><option value="kJ" ${v.energy==='kJ'?'selected':''}>Kilojoules (kJ)</option></select></label>
@@ -359,23 +382,27 @@ function profileForm(p, isNew){
     <label class="f"><span>Height (cm)</span><input type="number" id="pf_h" inputmode="decimal" value="${esc(v.heightCm)}"></label>
     <label class="f"><span>${isNew?'Current weight':'Starting weight'} (<span id="pf_wu">${units}</span>)</span><input type="number" id="pf_w" inputmode="decimal" step="0.1" value="${wDisp}"></label>
   </div>
-  <label class="f"><span>Activity level (only used until your own data takes over)</span><select id="pf_act">${ACTIVITY.map(([a,l])=>`<option value="${a}" ${+v.activity===a?'selected':''}>${l}</option>`).join('')}</select></label>
+  <label class="f"><span>Activity level${tip('activity')}</span><select id="pf_act">${ACTIVITY.map(([a,l])=>`<option value="${a}" ${+v.activity===a?'selected':''}>${l}</option>`).join('')}</select></label>
+  ${hint('activity')}
   <label class="f"><span>Goal</span><div class="seg" id="pf_goal">${['lose','maintain','gain'].map(g=>`<button type="button" data-v="${g}" class="${v.goal===g?'on':''}">${{lose:'Lose fat',maintain:'Maintain',gain:'Build muscle'}[g]}</button>`).join('')}</div></label>
-  <label class="f" id="pf_rate_wrap"><span>Pace: <b id="pf_rate_l"></b></span><input type="range" id="pf_rate" min="0.25" max="1" step="0.05" value="${v.ratePct}" style="width:100%"></label>
+  <label class="f" id="pf_rate_wrap"><span>Pace${tip('pace')}: <b id="pf_rate_l"></b></span><input type="range" id="pf_rate" min="0.25" max="1" step="0.05" value="${v.ratePct}" style="width:100%"></label>
+  <div id="pf_rate_hint">${hint('pace')}</div>
   <div class="grid2">
-    <label class="f"><span>Protein (g per kg body weight)</span><input type="number" id="pf_pro" step="0.1" value="${v.proteinPerKg}"></label>
-    <label class="f"><span>Fat (% of calories)</span><input type="number" id="pf_fat" step="1" value="${r0(v.fatPct*100)}"></label>
+    <label class="f"><span>Protein g/kg${tip('protein')}</span><input type="number" id="pf_pro" step="0.1" value="${v.proteinPerKg}"></label>
+    <label class="f"><span>Fat % of calories${tip('fat')}</span><input type="number" id="pf_fat" step="1" value="${r0(v.fatPct*100)}"></label>
   </div>
+  ${hint('protein')}${hint('fat')}
   <div class="grid2">
-    <label class="f"><span>Week starts on</span><select id="pf_ws">${[1,0,6].map(d=>`<option value="${d}" ${+v.weekStart===d?'selected':''}>${['Sunday','Monday','','','','','Saturday'][d]}</option>`).join('')}</select></label>
-    <label class="f"><span>Weekly balancing</span><select id="pf_bal"><option value="1" ${v.weeklyBalance?'selected':''}>On: adjust daily targets</option><option value="0" ${!v.weeklyBalance?'selected':''}>Off: fixed daily targets</option></select></label>
-  </div>`;
+    <label class="f"><span>Week starts${tip('weekStart')}</span><select id="pf_ws">${[1,0,6].map(d=>`<option value="${d}" ${+v.weekStart===d?'selected':''}>${['Sunday','Monday','','','','','Saturday'][d]}</option>`).join('')}</select></label>
+    <label class="f"><span>Weekly balancing${tip('balance')}</span><select id="pf_bal"><option value="1" ${v.weeklyBalance?'selected':''}>On</option><option value="0" ${!v.weeklyBalance?'selected':''}>Off</option></select></label>
+  </div>
+  ${hint('weekStart')}${hint('balance')}`;
 }
 function wireProfileForm(){
   let goal = document.querySelector('#pf_goal .on').dataset.v;
   const rate = $('#pf_rate'), rl = $('#pf_rate_l'), wrap = $('#pf_rate_wrap');
   const upd = ()=>{
-    wrap.style.display = goal==='maintain' ? 'none' : '';
+    wrap.style.display = goal==='maintain' ? 'none' : ''; $('#pf_rate_hint').style.display = wrap.style.display;
     const kgNow = parseFloat($('#pf_w').value) || 0;
     const kg = $('#pf_units').value==='lb' ? kgNow/LB : kgNow;
     const perWk = kg * rate.value/100;

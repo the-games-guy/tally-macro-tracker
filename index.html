@@ -692,6 +692,15 @@ function renderQuick(){
 
 /* ---------- Open Food Facts search + barcode ---------- */
 const OFF = 'https://world.openfoodfacts.org';
+const OFF_SEARCH = 'https://search.openfoodfacts.org/search';
+const OFF_FIELDS = 'code,product_name,generic_name,brands,nutriments,serving_size,serving_quantity';
+// fetch with a timeout so a slow server doesn't leave the spinner up forever
+async function getJSON(url, ms=9000){
+  const ctl = new AbortController(); const t = setTimeout(()=>ctl.abort(), ms);
+  try{ const res = await fetch(url, {signal:ctl.signal}); if(!res.ok) throw new Error('HTTP '+res.status); return await res.json(); }
+  catch(e){ throw new Error(e.name==='AbortError' ? 'timed out' : e.message); }
+  finally{ clearTimeout(t); }
+}
 function offToFood(pr){
   const n = pr.nutriments || {};
   let kcal = n['energy-kcal_100g'];
@@ -700,7 +709,7 @@ function offToFood(pr){
   const p=+n.proteins_100g||0, c=+n.carbohydrates_100g||0, f=+n.fat_100g||0;
   if(kcal==null) kcal = kcalFromMacros(p,c,f);
   const sq = parseFloat(pr.serving_quantity);
-  return {name: pr.product_name || pr.generic_name || 'Unnamed product', brand:(pr.brands||'').split(',')[0].trim(), per100:true, serving:'100 g',
+  return {name: pr.product_name || pr.generic_name || 'Unnamed product', brand:(Array.isArray(pr.brands) ? (pr.brands[0]||'') : (pr.brands||'').split(',')[0]).replace(/^[a-z]{2}:/,'').trim(), per100:true, serving:'100 g',
           kcal:+kcal||0, p, c, f, defaultG: sq>0 && sq<2000 ? sq : 100, servingText: pr.serving_size||'', code: pr.code};
 }
 function renderSearch(){
@@ -719,19 +728,25 @@ function renderSearch(){
 }
 async function searchOFF(q){
   const box = $('#sres'); box.innerHTML = '<p class="small muted">Searching…</p>';
-  try{
-    const url = `${OFF}/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=30&fields=code,product_name,generic_name,brands,nutriments,serving_size,serving_quantity`;
-    const res = await fetch(url); if(!res.ok) throw new Error(res.status);
-    const js = await res.json();
-    const items = (js.products||[]).filter(p=>p.product_name && p.nutriments && (p.nutriments['energy-kcal_100g']!=null || p.nutriments.proteins_100g!=null)).map(offToFood);
-    showResults(items);
-  }catch(err){ box.innerHTML = `<p class="small muted">Couldn't reach the food database (${esc(err.message)}). Check your connection, or use Quick add.</p>`; }
+  const usable = p => p && p.product_name && p.nutriments && (p.nutriments['energy-kcal_100g']!=null || p.nutriments['energy-kj_100g']!=null || p.nutriments.proteins_100g!=null);
+  const sources = [
+    // Fast search service (primary)
+    async ()=> (await getJSON(`${OFF_SEARCH}?q=${encodeURIComponent(q)}&page_size=30&fields=${OFF_FIELDS}`)).hits,
+    // Older search endpoint (fallback, often busy)
+    async ()=> (await getJSON(`${OFF}/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=30&fields=${OFF_FIELDS}`, 12000)).products
+  ];
+  let lastErr;
+  for(const src of sources){
+    try{ const items = (await src() || []).filter(usable).map(offToFood); if(q!==$('#sq')?.value.trim()) return; return showResults(items); }
+    catch(e){ lastErr = e; }
+  }
+  box.innerHTML = `<p class="small muted">The food database is busy right now (${esc(lastErr?.message||'error')}). Try again in a minute, or use Quick add.</p><button class="btn block" id="retryS">Try again</button>`;
+  $('#retryS').onclick = ()=>searchOFF(q);
 }
 async function lookupBarcode(code){
   const box = $('#sres'); box.innerHTML = '<p class="small muted">Looking up barcode…</p>';
   try{
-    const res = await fetch(`${OFF}/api/v2/product/${code}.json?fields=code,product_name,generic_name,brands,nutriments,serving_size,serving_quantity`);
-    const js = await res.json();
+    const js = await getJSON(`${OFF}/api/v2/product/${code}.json?fields=${OFF_FIELDS}`);
     if(js.status!==1 || !js.product) { box.innerHTML = `<p class="small muted">Barcode ${esc(code)} not found. Try searching by name, or create the food in My foods.</p>`; return; }
     const f = offToFood(js.product); showResults([f]); pickResult(f);
   }catch(err){ box.innerHTML = `<p class="small muted">Lookup failed (${esc(err.message)}).</p>`; }

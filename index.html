@@ -54,6 +54,11 @@ label.f{display:block;margin-bottom:12px}
 .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .seg{display:flex;background:var(--s2);border-radius:12px;padding:3px}
 .seg button{flex:1;background:transparent;border:0;border-radius:9px;padding:8px 6px;color:var(--t2);font-weight:600;font-size:14px}
+.seg button{white-space:nowrap}
+input.need{border-color:var(--warn)}
+textarea{width:100%;font:inherit;color:inherit;background:var(--s2);border:1px solid var(--line);border-radius:12px;padding:11px 12px;outline:none}
+details.ing{margin:12px 0;font-size:14px} details.ing summary{cursor:pointer;color:var(--t2)} details.ing ul{margin:8px 0 0;padding-left:20px;color:var(--t2)} details.ing li{margin-bottom:4px}
+a{color:var(--protein)}
 .seg button.on{background:var(--s3);color:var(--t1)}
 
 /* Header / date nav */
@@ -577,7 +582,7 @@ function openAddFood(meal){
   addMeal = meal;
   openSheet(`Add to ${meal}`, `
     <div class="seg" id="addTabs" style="margin-bottom:12px">
-      <button data-t="saved">My foods</button><button data-t="search">Search</button><button data-t="quick">Quick add</button>
+      <button data-t="saved">My foods</button><button data-t="search">Search</button>${RECIPE_API?'<button data-t="recipe">Recipe</button>':''}<button data-t="quick">Quick add</button>
     </div><div id="addBody"></div>`);
   document.querySelectorAll('#addTabs button').forEach(b=>b.onclick=()=>{ addTab=b.dataset.t; renderAddTab(); });
   renderAddTab();
@@ -585,7 +590,7 @@ function openAddFood(meal){
 function renderAddTab(){
   stopScan();
   document.querySelectorAll('#addTabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===addTab));
-  ({saved:renderSaved, search:renderSearch, quick:renderQuick})[addTab]();
+  ({saved:renderSaved, search:renderSearch, recipe:renderRecipe, quick:renderQuick})[addTab]();
 }
 
 function renderSaved(){
@@ -613,6 +618,7 @@ function openServing(food){
     <label class="f" style="margin-top:14px"><span>${food.per100?'Amount (g or ml)':'Servings'}</span>
       <input type="number" id="qty" inputmode="decimal" step="any" value="${food.per100?(food.defaultG||100):1}"></label>
     <div class="macrogrid" id="qm"></div>
+    ${food.recipe?recipeDetails(food.recipe):''}
     <button class="btn primary block" id="qAdd">Add to ${addMeal}</button>
     <button class="btn ghost block" id="qBack">Back</button>`;
   const calc = ()=>{
@@ -688,6 +694,126 @@ function renderQuick(){
     logEntry(addMeal, {name, foodId, kcal:k, p, c, f, qtyLabel:'Quick add'});
     closeSheet(); render(); toast('Added');
   };
+}
+
+/* ---------- Recipe import ---------- */
+// Address of the Cloudflare helper in worker/. The Recipe tab stays hidden until this is set.
+const RECIPE_API = '';
+const safeUrl = u => /^https?:\/\//i.test(u||'') ? u : '';
+function recipeDetails(rc){
+  return `<details class="ing"><summary>Ingredients (${(rc.ingredients||[]).length})</summary><ul>${(rc.ingredients||[]).map(i=>`<li>${esc(i)}</li>`).join('')}</ul></details>
+    ${safeUrl(rc.url)?`<p class="small"><a href="${esc(rc.url)}" target="_blank" rel="noopener">Open recipe</a></p>`:''}`;
+}
+const RECIPE_ERRORS = {
+  bad_url:"That doesn't look like a web link. Copy the full address of the recipe page.",
+  no_recipe:"This page doesn't include recipe data the app can read.",
+  site_refused:'This site blocked the request.',
+  timeout:'The site took too long to answer.',
+  unreachable:"Couldn't reach that site."
+};
+function renderRecipe(){
+  $('#addBody').innerHTML = `
+    <form id="rcForm" class="row" style="gap:8px">
+      <input type="text" id="rcUrl" inputmode="url" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="Paste a recipe link">
+      <button class="btn" type="submit">Get</button>
+    </form>
+    <div id="rcRes"><p class="small muted">Works with most recipe sites, such as RecipeTin Eats. Calories and macros are the site's own per-serving figures.</p></div>`;
+  $('#rcForm').onsubmit = e=>{ e.preventDefault(); importRecipe($('#rcUrl').value); };
+}
+async function importRecipe(raw){
+  // Accept text shared with a link in it, or an address without https://
+  const m = raw.match(/https?:\/\/\S+/i);
+  const url = m ? m[0] : raw.trim() ? 'https://'+raw.trim() : '';
+  if(!url) return toast('Paste a recipe link first');
+  const box = $('#rcRes'); box.innerHTML = '<p class="small muted">Reading recipe…</p>';
+  let data, code;
+  const ctl = new AbortController(), timer = setTimeout(()=>ctl.abort(), 20000);
+  try{
+    const res = await fetch(`${RECIPE_API}?url=${encodeURIComponent(url)}`, {signal:ctl.signal});
+    data = await res.json(); if(!res.ok) code = data.error || 'unreachable';
+  }catch(e){ code = e.name==='AbortError' ? 'timeout' : 'offline'; }
+  finally{ clearTimeout(timer); }
+  if(!box.isConnected) return; // moved on to another tab
+  if(!code) return reviewRecipe(data);
+  box.innerHTML = `<p class="small">${RECIPE_ERRORS[code] || "Couldn't reach the recipe helper. Check your connection and try again."}</p>
+    <p class="small muted">You can copy the nutrition line from the recipe page and paste it here instead.</p>
+    <textarea id="rcText" rows="3" placeholder="Calories: 402kcal, Carbohydrates: 10g, Protein: 40g, Fat: 23g"></textarea>
+    <button class="btn block" id="rcUse" style="margin-top:8px">Use this text</button>`;
+  $('#rcUse').onclick = ()=>{
+    const nutrition = parseNutritionText($('#rcText').value);
+    if(Object.values(nutrition).every(v=>v==null)) return toast('No calories or macros found in that text');
+    reviewRecipe({title:'', site:'', url:/^https?:\/\/[^\s/]+\.[^\s/]+/.test(url)?url:'', servings:null, yieldText:'', ingredients:[], nutrition});
+  };
+}
+function parseNutritionText(t){
+  const get = (re)=>{ const m = t.match(re); return m ? parseFloat(m[1].replace(',','')) : null; };
+  let kcal = get(/calories[^\d\n]{0,12}([\d,.]+)/i) ?? get(/([\d,.]+)\s*k?cal/i);
+  if(kcal==null){ const kj = get(/([\d,.]+)\s*kj/i); if(kj!=null) kcal = kj/KJ; }
+  return {kcal, p:get(/protein[^\d\n]{0,12}([\d,.]+)/i), c:get(/carb(?:ohydrate)?s?[^\d\n]{0,12}([\d,.]+)/i),
+          f:get(/(?:^|[^a-z\s-]\s*|total\s+)fat[^\d\n]{0,12}([\d,.]+)/im)};
+}
+function recipeWarnings(d){
+  const n = d.nutrition, out = [], names = {kcal:'calories',p:'protein',c:'carbs',f:'fat'};
+  const missing = Object.keys(names).filter(k=>n[k]==null);
+  if(missing.length===4) out.push("This site doesn't publish nutrition for this recipe. Enter the figures per serving yourself.");
+  else if(missing.length){
+    let msg = `The site doesn't list ${missing.map(k=>names[k]).join(' or ')}. Fill in the highlighted box${missing.length>1?'es':''}.`;
+    if(missing.length===1 && missing[0]!=='kcal'){
+      const per = {p:4,c:4,f:9}, k = missing[0];
+      const est = (n.kcal - ['p','c','f'].filter(x=>x!==k).reduce((s,x)=>s+n[x]*per[x],0))/per[k];
+      if(est>=1) msg += ` Going by the calories, it's roughly ${r0(est)} g.`;
+    }
+    out.push(msg);
+  }
+  const starch = (d.ingredients||[]).join(' | ').match(/\b(rice|pasta|spaghetti|noodles|bread|naan|potato(?:es)?)\b(?!\s*(?:vinegar|wine|flour|paper|bran|crumbs))/i);
+  if(starch && n.c!=null && n.c<15) out.push(`Carbs are low for a recipe that lists ${starch[1].toLowerCase()}, so it may not be counted. If you had some, log it separately.`);
+  return out;
+}
+function reviewRecipe(d){
+  const n = d.nutrition, listed = d.servings || 1;
+  const field = (id,label,v)=>`<label class="f"><span>${label}</span><input type="number" id="${id}" inputmode="decimal" step="any" class="${v==null?'need':''}" value="${v==null?'':r1(v)}"></label>`;
+  const kD = n.kcal==null ? null : r0(P().energy==='kJ' ? n.kcal*KJ : n.kcal);
+  $('#addBody').innerHTML = `
+    <label class="f"><span>Recipe${d.site?' from '+esc(d.site):''}</span><input type="text" id="rc_n" value="${esc(d.title)}" placeholder="Recipe name"></label>
+    ${recipeWarnings(d).map(w=>`<div class="tip" style="background:var(--s2);margin-bottom:10px"><span class="ic">!</span><span class="small">${esc(w)}</span></div>`).join('')}
+    <div class="small muted" style="margin-bottom:6px">Per serving, as listed${d.servings?` (recipe serves ${esc(d.yieldText||d.servings)})`:''}</div>
+    <div class="grid4">${field('rc_k',eUnit(),kD)}${field('rc_p','Protein',n.p)}${field('rc_c','Carbs',n.c)}${field('rc_f','Fat',n.f)}</div>
+    <div class="grid2">
+      ${d.servings?`<label class="f"><span>Portions you split it into</span><input type="number" id="rc_s" inputmode="decimal" step="any" min="0" value="${listed}"></label>`:''}
+      <label class="f"><span>Portions you ate</span><input type="number" id="qty" inputmode="decimal" step="any" min="0" value="1"></label>
+    </div>
+    <div class="macrogrid" id="qm"></div>
+    ${d.ingredients.length?recipeDetails(d):''}
+    <label class="row small" style="margin:4px 0 14px"><input type="checkbox" id="rc_save" checked> Save to My foods for next time</label>
+    <button class="btn primary block" id="qAdd">Add to ${addMeal}</button>
+    <button class="btn ghost block" id="qBack">Back</button>`;
+  const calc = ()=>{
+    const val = id => parseFloat($('#'+id).value)||0;
+    const p=val('rc_p'), c=val('rc_c'), f=val('rc_f');
+    let k = parseFloat($('#rc_k').value); if(isNaN(k)) k = kcalFromMacros(p,c,f); else if(P().energy==='kJ') k = k/KJ;
+    const split = d.servings ? val('rc_s') : 1, q = val('qty'), x = split>0 ? listed/split : 0;
+    const one = perServing({kcal:k,p,c,f}, x), m = perServing(one, q);
+    $('#qm').innerHTML = `<div><b>${fmtE(m.kcal,false)}</b><span>${eUnit()}</span></div><div><b>${r1(m.p)}</b><span>Protein</span></div><div><b>${r1(m.c)}</b><span>Carbs</span></div><div><b>${r1(m.f)}</b><span>Fat</span></div>`;
+    return {one, m, q, split};
+  };
+  ['rc_k','rc_p','rc_c','rc_f','rc_s','qty'].forEach(id=>{ const el=$('#'+id); if(el) el.oninput = ()=>{ el.classList.remove('need'); calc(); }; });
+  calc();
+  $('#qAdd').onclick = ()=>{
+    const {one,m,q,split} = calc();
+    if(!m.kcal) return toast('Enter the calories or macros, and how much you ate');
+    if(document.querySelector('#addBody input.need') && !confirm('Some nutrition figures are still blank. Log them as 0?')) return;
+    const name = $('#rc_n').value.trim() || 'Recipe', serving = d.servings ? `1 portion (of ${split})` : '1 portion';
+    let foodId;
+    if($('#rc_save').checked){
+      let food = d.url && P().foods.find(x=>x.recipe && x.recipe.url===d.url);
+      if(!food){ food = {id:uid(), uses:0}; P().foods.push(food); }
+      Object.assign(food, {name, brand:d.site, per100:false, serving, ...one, recipe:{url:d.url, ingredients:d.ingredients}});
+      touchFood(food); foodId = food.id;
+    }
+    logEntry(addMeal, {name, foodId, ...m, qtyLabel:`${q} × ${serving}`});
+    closeSheet(); render(); toast('Added');
+  };
+  $('#qBack').onclick = renderRecipe;
 }
 
 /* ---------- Open Food Facts search + barcode ---------- */

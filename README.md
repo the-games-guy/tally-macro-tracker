@@ -26,3 +26,8 @@ Profile → Export backup saves a JSON file. Import merges it back in, which is 
 - `manifest.webmanifest`, `icons/`: home-screen install
 
 Food search uses the free [Open Food Facts](https://openfoodfacts.org) database. Barcode scanning uses the camera on Android Chrome. On iPhone, type the barcode digits into search instead.
+
+## Recipe import
+`worker/` is a small Cloudflare Worker that reads the recipe data a page publishes and returns the title, servings, ingredients and per-serving nutrition. It only answers requests from this app's address and stores nothing.
+
+To set it up, deploy the `worker` folder to Cloudflare, then put its address in `RECIPE_API` in `index.html`. The Recipe tab stays hidden until then.

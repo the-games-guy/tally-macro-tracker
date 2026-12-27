@@ -30,4 +30,4 @@ Food search uses the free [Open Food Facts](https://openfoodfacts.org) database.
 ## Recipe import
 `worker/` is a small Cloudflare Worker that reads the recipe data a page publishes and returns the title, servings, ingredients and per-serving nutrition. It only answers requests from this app's address and stores nothing.
 
-To set it up, deploy the `worker` folder to Cloudflare, then put its address in `RECIPE_API` in `index.html`. The Recipe tab stays hidden until then.
+It runs at the address in `RECIPE_API` in `index.html`. After changing it, redeploy with `npx wrangler deploy` from the `worker` folder; pushing to GitHub does not update it.

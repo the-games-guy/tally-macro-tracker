@@ -697,8 +697,8 @@ function renderQuick(){
 }
 
 /* ---------- Recipe import ---------- */
-// Address of the Cloudflare helper in worker/. The Recipe tab stays hidden until this is set.
-const RECIPE_API = '';
+// Address of the Cloudflare helper in worker/. Leave it empty to hide the Recipe tab.
+const RECIPE_API = 'https://tally-recipes.crepetowski.workers.dev/';
 const safeUrl = u => /^https?:\/\//i.test(u||'') ? u : '';
 function recipeDetails(rc){
   return `<details class="ing"><summary>Ingredients (${(rc.ingredients||[]).length})</summary><ul>${(rc.ingredients||[]).map(i=>`<li>${esc(i)}</li>`).join('')}</ul></details>
